@@ -938,10 +938,8 @@ fn folder_wanted(s: &State, kind: folders::Kind) -> (Option<std::path::PathBuf>,
 }
 
 fn fixed_note(kind: folders::Kind) -> String {
-    match kind.env() {
-        Some(var) => format!("Fixed by {var} in the environment: change the variable, not this menu."),
-        None => "Fixed in the environment.".to_owned(),
-    }
+    let var = kind.env().unwrap_or_default();
+    larp_core::i18n::format("storage.fixed", &[&var])
 }
 
 /// The old saves folder, and whether the next start uses a different one.
@@ -960,9 +958,7 @@ fn saves_warning(old: Option<&std::path::Path>) -> String {
     let old = old
         .map(|p| p.display().to_string())
         .unwrap_or_else(|| "the default saves folder".to_owned());
-    format!(
-        "At the next start. Saves are NOT copied: copy them to the new folder first or the game starts empty. Old saves: {old}. Reset brings the old ones back."
-    )
+    larp_core::i18n::format("storage.saves_warning", &[&old])
 }
 
 fn act_on_storage(s: &mut State, act: u32) {
@@ -999,9 +995,9 @@ fn act_on_storage(s: &mut State, act: u32) {
             }
             StorageRow::InUse(_) => {
                 s.menu.note = Some(match kind.in_use() {
-                    None => "The folder in use is not known.".to_owned(),
+                    None => larp_core::i18n::text("storage.in_use_unknown").to_owned(),
                     Some(dir) => match folders::open_in_explorer(&dir) {
-                        Ok(()) => format!("Opened {} in Explorer.", dir.display()),
+                        Ok(()) => larp_core::i18n::format("storage.opened", &[&dir.display()]),
                         Err(e) => e,
                     },
                 });
@@ -1012,14 +1008,14 @@ fn act_on_storage(s: &mut State, act: u32) {
             StorageRow::Folder(_) => {
                 let start = wanted.or_else(|| kind.in_use());
                 s.menu.note = Some(if folders::start_picker(kind, start) {
-                    "Choose a folder in the Windows dialog (it may need the mouse).".to_owned()
+                    larp_core::i18n::text("storage.choose_dialog").to_owned()
                 } else {
-                    "The folder dialog could not be opened.".to_owned()
+                    larp_core::i18n::text("storage.dialog_unavailable").to_owned()
                 });
             }
             StorageRow::Reset(_) => {
                 if wanted.is_none() {
-                    s.menu.note = Some("Already the default folder.".to_owned());
+                    s.menu.note = Some(larp_core::i18n::text("storage.already_default").to_owned());
                 } else {
                     set_folder(s, kind, None);
                 }
@@ -1035,7 +1031,7 @@ fn act_on_storage(s: &mut State, act: u32) {
 /// What the folder dialog gave: checked by the start's own rules, then kept.
 fn apply_picked_folder(s: &mut State, kind: folders::Kind, result: Result<Option<std::path::PathBuf>, String>) {
     s.menu.note = Some(match result {
-        Ok(None) => "Cancelled: the folder stays as it was.".to_owned(),
+        Ok(None) => larp_core::i18n::text("storage.cancelled").to_owned(),
         // The dialog's own failure, or the check of the folder it gave.
         Err(e) => e,
         // Already checked on the dialog's thread (`folders::start_picker`).
@@ -1054,7 +1050,7 @@ fn set_folder(s: &mut State, kind: folders::Kind, dir: Option<&std::path::Path>)
         Some(d) => match d.to_str() {
             Some(text) => text.to_owned(),
             None => {
-                s.menu.note = Some("This folder's path is not valid Unicode, so it was not written to settings.ini.".to_owned());
+                s.menu.note = Some(larp_core::i18n::text("storage.not_unicode").to_owned());
                 return;
             }
         },
@@ -1072,16 +1068,12 @@ fn set_folder(s: &mut State, kind: folders::Kind, dir: Option<&std::path::Path>)
             );
             let what = if dir.is_some() { value.as_str() } else { "default folder" };
             s.menu.note = Some(match kind {
-                folders::Kind::Cache => format!(
-                    "Saved to {file_name}: {what}. Used from the next start; files in the old folder are not moved."
-                ),
-                folders::Kind::Saves => format!(
-                    "Saved to {file_name}: {what}. From the next start; the old saves are NOT copied, copy them yourself."
-                ),
+                folders::Kind::Cache => larp_core::i18n::format("storage.saved_cache", &[&file_name, &what]),
+                folders::Kind::Saves => larp_core::i18n::format("storage.saved_saves", &[&file_name, &what]),
             });
         }
         Err(e) => {
-            s.menu.note = Some(format!("Not saved to {file_name} ({e})."));
+            s.menu.note = Some(larp_core::i18n::format("storage.not_saved", &[&file_name, &e]));
         }
     }
 }
@@ -1097,7 +1089,7 @@ fn show_storage(s: &State) {
     rows.push(row(
         Band::Plain,
         vec![
-            span(1, "Shader cache and save data folders (saved to settings.ini).", Tone::Dim),
+            span(1, larp_core::i18n::text("storage.subtitle"), Tone::Dim),
             span(WHEN_AT + 6, format!("{}/{}", at + 1, STORAGE_ROWS.len()), Tone::Dim),
         ],
     ));
@@ -1122,13 +1114,13 @@ fn show_storage(s: &State) {
                 if fixed { Tone::Fixed } else { Tone::Later },
             ),
             StorageRow::InUse(_) => (
-                "  In use now".to_owned(),
+                larp_core::i18n::text("storage.in_use").to_owned(),
                 folders::shorten(in_use.as_deref().unwrap_or("(not known)"), value_width),
-                "Enter: Explorer",
+                larp_core::i18n::text("storage.tag.explorer"),
                 Tone::Dim,
             ),
             StorageRow::Reset(_) => (
-                "  Reset to default".to_owned(),
+                larp_core::i18n::text("storage.reset").to_owned(),
                 String::new(),
                 if fixed { larp_core::i18n::text("menu.when.env") } else { larp_core::i18n::text("menu.when.start") },
                 if fixed { Tone::Fixed } else { Tone::Later },
@@ -1136,7 +1128,7 @@ fn show_storage(s: &State) {
             StorageRow::Restart => (
                 larp_core::i18n::text("look.restart.label").to_owned(),
                 larp_core::i18n::text("look.restart.value").to_owned(),
-                "Enter twice",
+                larp_core::i18n::text("storage.tag.twice"),
                 Tone::Later,
             ),
         };
@@ -1157,16 +1149,20 @@ fn show_storage(s: &State) {
     let wanted_text = wanted.as_ref().map(|p| p.display().to_string());
     let in_use = kind_now.in_use().map(|p| p.display().to_string());
     let about = match row_now {
-        StorageRow::Folder(_) => format!(
-            "Next start: {} (from {}). Enter picks a folder in the Windows dialog.",
-            wanted_text.as_deref().unwrap_or(kind_now.default_name()),
-            source.label()
+        StorageRow::Folder(_) => larp_core::i18n::format(
+            "storage.about.folder",
+            &[
+                &wanted_text.as_deref().unwrap_or(kind_now.default_name()),
+                &source.label(),
+            ],
         ),
-        StorageRow::InUse(_) => format!(
-            "This run uses {}. Enter shows it in Explorer.",
-            in_use.as_deref().unwrap_or("a folder not known to the menu")
+        StorageRow::InUse(_) => larp_core::i18n::format(
+            "storage.about.in_use",
+            &[&in_use.as_deref().unwrap_or("a folder not known to the menu")],
         ),
-        StorageRow::Reset(_) => format!("Writes {} = default: {}.", kind_now.key(), kind_now.default_name()),
+        StorageRow::Reset(_) => {
+            larp_core::i18n::format("storage.about.reset", &[&kind_now.key(), &kind_now.default_name()])
+        }
         StorageRow::Restart => larp_core::i18n::text("look.restart.about").to_owned(),
     };
     let mut about = wrap(&about, (COLUMNS - 2) as usize);
@@ -1178,24 +1174,15 @@ fn show_storage(s: &State) {
     let (effect, effect_tone) = if matches!(row_now, StorageRow::Restart) && saves_pending {
         (saves_warning(old_saves.as_deref()), Tone::Later)
     } else if matches!(row_now, StorageRow::Restart) {
-        (
-            "Resolution, upscaler start-up choices and both folders above are used from the restart.".to_owned(),
-            Tone::Later,
-        )
+        (larp_core::i18n::text("storage.effect.restart").to_owned(), Tone::Later)
     } else if source == folders::Source::Env && !matches!(row_now, StorageRow::InUse(_)) {
         (fixed_note(kind_now), Tone::Fixed)
     } else if picking.is_some() {
-        (
-            "A Windows folder dialog is open: choose a folder there, Cancel keeps the folder.".to_owned(),
-            Tone::Later,
-        )
+        (larp_core::i18n::text("storage.effect.dialog").to_owned(), Tone::Later)
     } else if kind_now == folders::Kind::Saves {
         (saves_warning(old_saves.as_deref()), Tone::Later)
     } else {
-        (
-            "Takes effect at the next start. Files already in the old folder are not moved or copied: copy them over, or the pipelines are compiled again.".to_owned(),
-            Tone::Later,
-        )
+        (larp_core::i18n::text("storage.effect.cache").to_owned(), Tone::Later)
     };
     let mut effect = wrap(&effect, (COLUMNS - 2) as usize);
     effect.resize(EFFECT_ROWS, String::new());
@@ -1211,7 +1198,7 @@ fn show_storage(s: &State) {
     rows.push(rule());
     rows.push(row(
         Band::Plain,
-        vec![span(1, "Up/Down move  Left/Right tab  Enter pick/reset/open  Esc close  F10 hide", Tone::Dim)],
+        vec![span(1, larp_core::i18n::text("storage.hints"), Tone::Dim)],
     ));
     overlay::show(Panel {
         columns: COLUMNS,
@@ -1356,7 +1343,7 @@ fn title_row(page: usize) -> Row {
         larp_core::i18n::text("menu.page.picture"),
         larp_core::i18n::lookup("menu.page.controls").unwrap_or("Controls"),
         larp_core::i18n::text("menu.page.untested"),
-        "Storage",
+        larp_core::i18n::lookup("menu.page.storage").unwrap_or("Storage"),
     ];
     let tabs_width: u16 = page_names
         .iter()
@@ -1849,8 +1836,8 @@ mod storage_tests {
 
         super::set_folder(&mut s, super::folders::Kind::Saves, Some(std::path::Path::new(r"E:\failed-saves")));
         assert!(
-            s.menu.note.as_deref().is_some_and(|n| n.starts_with("Not saved to")),
-            "expected Not saved note, got {:?}",
+            s.menu.note.as_deref().is_some_and(|n| n.contains("settings.ini") && !n.contains("storage.not_saved")),
+            "expected localized not-saved note naming settings.ini, got {:?}",
             s.menu.note
         );
         assert_eq!(
@@ -1953,6 +1940,86 @@ mod storage_tests {
             assert!(s.menu.note.as_deref().is_some_and(|n| n.contains("cannot check overlap")), "{:?}", s.menu.note);
         }
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn storage_tab_localized_keys_resolve_and_format() {
+        let storage_tab = larp_core::i18n::lookup("menu.page.storage")
+            .expect("menu.page.storage must resolve in i18n catalog");
+        assert!(!storage_tab.is_empty());
+        let row = super::title_row(TAB_STORAGE);
+        let active_tab = format!("[{storage_tab}]");
+        assert!(
+            row.spans.iter().any(|sp| sp.text == active_tab),
+            "title_row(TAB_STORAGE) must render localized tab {active_tab:?}, got {:?}",
+            row.spans.iter().map(|sp| sp.text.as_str()).collect::<Vec<_>>()
+        );
+
+        assert_eq!(folders::Kind::Cache.label(), larp_core::i18n::text("storage.cache.label"));
+        assert_eq!(folders::Kind::Saves.label(), larp_core::i18n::text("storage.saves.label"));
+        assert_eq!(folders::Kind::Cache.default_name(), larp_core::i18n::text("storage.cache.default_name"));
+        assert_eq!(folders::Kind::Saves.default_name(), larp_core::i18n::text("storage.saves.default_name"));
+
+        let keys = [
+            "storage.cache.label",
+            "storage.saves.label",
+            "storage.cache.default_name",
+            "storage.saves.default_name",
+            "storage.fixed",
+            "storage.saves_warning",
+            "storage.in_use_unknown",
+            "storage.opened",
+            "storage.choose_dialog",
+            "storage.dialog_unavailable",
+            "storage.already_default",
+            "storage.cancelled",
+            "storage.not_unicode",
+            "storage.saved_cache",
+            "storage.saved_saves",
+            "storage.not_saved",
+            "storage.subtitle",
+            "storage.in_use",
+            "storage.tag.explorer",
+            "storage.reset",
+            "storage.tag.twice",
+            "storage.about.folder",
+            "storage.about.in_use",
+            "storage.about.reset",
+            "storage.effect.restart",
+            "storage.effect.dialog",
+            "storage.effect.cache",
+            "storage.hints",
+        ];
+        for key in keys {
+            let val = larp_core::i18n::lookup(key)
+                .unwrap_or_else(|| panic!("missing i18n key {key}"));
+            assert!(!val.is_empty() && val != key, "unexpected lookup value for {key}: {val:?}");
+        }
+
+        let one_arg = [
+            ("storage.fixed", "LARP_PIPELINE_CACHE_DIR"),
+            ("storage.saves_warning", r"C:\larp\old_saves"),
+            ("storage.opened", r"C:\larp\pipelines"),
+            ("storage.about.in_use", r"C:\larp\saves"),
+        ];
+        for (key, arg0) in one_arg {
+            let rendered = larp_core::i18n::format(key, &[&arg0]);
+            assert!(rendered.contains(arg0), "{key}: {rendered:?} missing {arg0:?}");
+            assert!(!rendered.contains("{0}") && !rendered.contains("{1}"), "{key}: unreplaced token in {rendered:?}");
+        }
+
+        let two_args = [
+            ("storage.saved_cache", "settings.ini", r"D:\cache"),
+            ("storage.saved_saves", "settings.ini", r"D:\saves"),
+            ("storage.not_saved", "settings.ini", "permission denied"),
+            ("storage.about.folder", r"D:\saves", "settings.ini"),
+            ("storage.about.reset", "saves_dir", "default saves"),
+        ];
+        for (key, arg0, arg1) in two_args {
+            let rendered = larp_core::i18n::format(key, &[&arg0, &arg1]);
+            assert!(rendered.contains(arg0) && rendered.contains(arg1), "{key}: {rendered:?}");
+            assert!(!rendered.contains("{0}") && !rendered.contains("{1}"), "{key}: unreplaced token in {rendered:?}");
+        }
     }
 }
 
