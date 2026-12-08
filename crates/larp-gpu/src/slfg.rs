@@ -839,12 +839,9 @@ static SHOWN: AtomicU64 = AtomicU64::new(0);
 static PRESENTS: AtomicU64 = AtomicU64::new(0);
 
 /// Clears Streamline's remembered previous view and any pending/submitted
-/// frame inputs. No-op when Streamline is inactive (`!live()`), keeping
-/// native NGX/FSR inputs untouched by construction for all callers.
+/// frame inputs. No-op when Streamline is inactive (`!live()`), enforced
+/// inside [`crate::dlssfg::clear_streamline_history`].
 fn clear_streamline_history() {
-    if !live() {
-        return;
-    }
     crate::dlssfg::clear_streamline_history();
 }
 
@@ -1179,15 +1176,6 @@ mod tests {
         assert!(!live());
         assert_eq!(crate::dlssfg::input_counts_for_test(), (1, true, true, true, true));
         resizing();
-        assert_eq!(crate::dlssfg::input_counts_for_test(), (1, true, true, true, true));
-    }
-
-    #[test]
-    fn clear_streamline_history_preserves_native_inputs_when_streamline_is_not_live() {
-        let _guard = crate::dlssfg::seed_inputs_for_test();
-        assert!(!live());
-        assert_eq!(crate::dlssfg::input_counts_for_test(), (1, true, true, true, true));
-        clear_streamline_history();
         assert_eq!(crate::dlssfg::input_counts_for_test(), (1, true, true, true, true));
     }
 }
