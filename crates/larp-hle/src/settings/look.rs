@@ -1946,6 +1946,15 @@ mod tests {
         layout: &[(&str, &[(&str, &[&str])])],
         expected_page: Page,
     ) -> Vec<&'static str> {
+        validate_layout_table_with(layout_name, layout, expected_page, |k| super::super::extra::start(k).is_some())
+    }
+
+    fn validate_layout_table_with(
+        layout_name: &str,
+        layout: &[(&str, &[(&str, &[&str])])],
+        expected_page: Page,
+        has_start: impl Fn(&str) -> bool,
+    ) -> Vec<&'static str> {
         let mut seen = Vec::new();
         let mut seen_markers = Vec::new();
         for (_, sections) in layout {
@@ -1953,7 +1962,7 @@ mod tests {
                 for &k in *keys {
                     if let Some(start_key) = k.strip_prefix('+') {
                         assert!(
-                            super::super::extra::start(start_key).is_some(),
+                            has_start(start_key),
                             "unknown start marker {k} in {layout_name}"
                         );
                         assert!(
@@ -2010,7 +2019,7 @@ mod tests {
     }
 
     #[test]
-    fn tabs_place_all_layout_and_untested_items() {
+    fn tabs_place_every_option_including_fallbacks() {
         let opts = larp_game::settings::SETTINGS
             .iter()
             .map(|def| super::super::Opt {
@@ -2032,13 +2041,36 @@ mod tests {
             applied: false,
         };
         let built = tabs(&s);
-        let placed_opts: usize = built
+        let mut placed_indices = Vec::new();
+        let mut fallback_other = Vec::new();
+        for t in &built {
+            for sec in &t.sections {
+                for item in &sec.items {
+                    if let Item::Opt(o) = *item {
+                        placed_indices.push(o);
+                        if sec.title == "look.section.other" {
+                            fallback_other.push(s.opts[o].def.key);
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(placed_indices.len(), larp_game::settings::SETTINGS.len());
+        assert!(
+            fallback_other.iter().all(|&k| matches!(k, "hud_placement" | "hud_scale")),
+            "unexpected setting fell back to look.section.other: {fallback_other:?}"
+        );
+        let explicit_untested_count: usize = UNTESTED_LAYOUT
             .iter()
-            .flat_map(|t| t.sections.iter())
-            .flat_map(|sec| sec.items.iter())
-            .filter(|item| matches!(item, Item::Opt(_)))
+            .flat_map(|(_, sections)| sections.iter())
+            .flat_map(|(_, keys)| keys.iter())
+            .filter(|k| !k.starts_with(['+', '*']))
             .count();
-        assert_eq!(placed_opts, larp_game::settings::SETTINGS.len());
+        let total_untested = larp_game::settings::SETTINGS
+            .iter()
+            .filter(|def| def.page == Page::Untested)
+            .count();
+        assert_eq!(explicit_untested_count, total_untested);
     }
 
     #[test]
@@ -2056,10 +2088,21 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "unknown start marker +taa in TEST_LAYOUT")]
+    #[should_panic(expected = "marker +taa in TEST_LAYOUT points to non-marker setting taa")]
     fn layout_validator_rejects_plus_marker_for_non_marker_setting() {
         let bad: &[(&str, &[(&str, &[&str])])] = &[("look.tab.upscaling", &[("look.section.detail", &["+taa"])])];
-        validate_layout_table("TEST_LAYOUT", bad, Page::Picture);
+        validate_layout_table_with("TEST_LAYOUT", bad, Page::Picture, |k| k == "taa");
+    }
+
+    #[test]
+    fn start_markers_do_not_collide_with_settings_keys() {
+        for start in super::super::extra::STARTS {
+            assert!(
+                larp_game::settings::SETTINGS.iter().all(|s| s.key != start.key),
+                "start marker {} collides with SETTINGS key",
+                start.key
+            );
+        }
     }
 
     #[test]
