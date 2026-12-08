@@ -584,16 +584,16 @@ fn read(store: &Store, name: &str) -> Found {
     let key = pack::hex16(name);
     if let Some(key) = key {
         match pack.get(&key) {
-            Ok(Some(blob)) => {
+            pack::PackRead::Hit(blob) => {
                 COUNTS.read.add(began.elapsed());
                 return Found::Blob(blob);
             }
-            Ok(None) if !pack.may_have_loose(&key) => {
+            pack::PackRead::Miss if !pack.may_have_loose(&key) => {
                 COUNTS.read.add(began.elapsed());
                 return Found::Absent;
             }
-            Ok(None) => {}
-            Err(_) => {
+            pack::PackRead::Miss => {}
+            pack::PackRead::Damaged => {
                 COUNTS.read.add(began.elapsed());
                 return Found::Damaged;
             }
@@ -955,21 +955,28 @@ fn write(dir: &Path, pack: &pack::PackStore, name: &str, blob: &[u8], replace: b
     let _zone = larp_tracy::zone!("pipeline blob: write");
     if let Some(key) = pack::hex16(name) {
         let began = Instant::now();
-        let written = pack.write(key, blob, replace);
-        COUNTS.write.add(began.elapsed());
-        match written {
-            Ok(Some(bytes)) => {
+        match pack.write(key, blob, replace) {
+            pack::PackWrite::Written(bytes) => {
+                COUNTS.write.add(began.elapsed());
                 COUNTS.written.fetch_add(1, Relaxed);
                 COUNTS.written_bytes.fetch_add(bytes, Relaxed);
+                return;
             }
-            Ok(None) => {}
-            Err(e) => {
+            pack::PackWrite::Skipped => {
+                COUNTS.write.add(began.elapsed());
+                return;
+            }
+            pack::PackWrite::LockedFallback => {
+                pack.note_loose_shard(&key);
+            }
+            pack::PackWrite::Failed(e) => {
+                COUNTS.write.add(began.elapsed());
                 if COUNTS.write_failed.fetch_add(1, Relaxed) == 0 {
                     tracing::warn!(error = %e, dir = %dir.display(), "pipeline blobs: an entry was not written");
                 }
+                return;
             }
         }
-        return;
     }
     let began = Instant::now();
     let written = write_loose_inner(dir, name, blob, replace);

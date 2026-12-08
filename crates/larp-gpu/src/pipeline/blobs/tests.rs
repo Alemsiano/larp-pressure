@@ -336,11 +336,12 @@ fn corrupt_or_refused_blob_is_repaired_once_and_other_scope_stays_warm() {
     // and replaced in the packfile while other scopes stay warm.
     let incompatible = b"intact blob the test driver will reject";
     let a = disk(&scratch.0, A);
-    a.pack
+    let written = a
+        .pack
         .as_ref()
         .unwrap()
-        .write(pack::hex16(PSO).unwrap(), incompatible, true)
-        .unwrap();
+        .write(pack::hex16(PSO).unwrap(), incompatible, true);
+    assert!(matches!(written, pack::PackWrite::Written(_)));
     drop(a);
 
     let a = disk(&scratch.0, A);
@@ -672,7 +673,7 @@ fn packfile_torn_tail_recovery_truncates_corrupt_tails_and_recovers_valid_blobs(
         .append(true)
         .open(&bin_path)
         .unwrap()
-        .write_all(b"PKR1partial_torn_record_bytes")
+        .write_all(b"PKR2partial_torn_record_bytes")
         .unwrap();
     assert!(fs::metadata(&bin_path).unwrap().len() > clean_bin_len);
     {
@@ -702,7 +703,7 @@ fn packfile_torn_tail_recovery_truncates_corrupt_tails_and_recovers_valid_blobs(
     // Case 3: full corrupt index record pointing past EOF + trailing garbage in .bin.
     {
         let mut idx_f = fs::OpenOptions::new().append(true).open(&idx_path).unwrap();
-        idx_f.write_all(&[0x42; 40]).unwrap();
+        idx_f.write_all(&[0x42; pack::IDX_RECORD]).unwrap();
         let mut bin_f = fs::OpenOptions::new().append(true).open(&bin_path).unwrap();
         bin_f.write_all(&[0u8; 64]).unwrap();
     }
@@ -776,8 +777,8 @@ fn packfile_falls_back_to_preexisting_loose_blob_and_migrates_repairs() {
 #[test]
 fn packfile_rotates_segments_across_threshold_and_maps_closed_segments() {
     let scratch = Scratch::new();
-    // 256-byte cap: 16B header + 2 * (32B rec header + 64B payload) = 208B <= 256B;
-    // 3rd 64B payload pushes to 304B > 256B -> rotates to pack-0001;
+    // 256-byte cap: 16B header + 2 * (48B rec header + 64B payload) = 240B <= 256B;
+    // 3rd 64B payload pushes to 352B > 256B -> rotates to pack-0001;
     // 4th oversized 300B payload rotates to pack-0002 and still succeeds.
     let store = Store::new_with_segment_limit(&scratch.0, Scope::NativeWindows(Some(A)), CAP, 256);
     let n1 = pso_named(b"rot-1");
@@ -841,4 +842,275 @@ fn packfile_rotates_segments_across_threshold_and_maps_closed_segments() {
         #[cfg(windows)]
         assert!(got.is_mapped(), "{k} should be mapped after reopen");
     }
+}
+
+#[test]
+fn pack_bit_flip_returns_damaged_and_replacement_recovers() {
+    use std::io::{Read, Seek, SeekFrom, Write};
+
+    let scratch = Scratch::new();
+    let n1 = pso_named(b"bitflip-1");
+    let n2 = pso_named(b"bitflip-2");
+    let d1 = vec![0x33u8; 64];
+    let d2 = vec![0x55u8; 64];
+    let repaired = b"repaired driver blob after bit-flip";
+
+    let store = disk(&scratch.0, A);
+    pipeline_store_write(&store, &n1, &d1);
+    pipeline_store_write(&store, &n2, &d2);
+    await_persistence_for(&store, &n1, &d1);
+    await_persistence_for(&store, &n2, &d2);
+    let bin_path = store.entries.as_deref().unwrap().join("pack-0000.bin");
+    drop(store);
+
+    // Flip a byte inside n1's payload while leaving trailing record n2 intact.
+    {
+        let mut f = fs::OpenOptions::new().read(true).write(true).open(&bin_path).unwrap();
+        let flip_at = 16u64 + pack::REC_HEADER as u64 + 5;
+        let mut b = [0u8; 1];
+        f.seek(SeekFrom::Start(flip_at)).unwrap();
+        f.read_exact(&mut b).unwrap();
+        b[0] ^= 0xFF;
+        f.seek(SeekFrom::Start(flip_at)).unwrap();
+        f.write_all(&b).unwrap();
+        f.sync_data().unwrap();
+    }
+
+    let opened = disk(&scratch.0, A);
+    assert!(matches!(read(&opened, &n2), Found::Blob(ref b) if &**b == d2.as_slice()));
+    assert!(matches!(read(&opened, &n1), Found::Damaged));
+
+    // Replacing the damaged entry writes a new record and serves it cleanly now and on reopen.
+    pipeline_store_write(&opened, &n1, repaired);
+    await_persistence_for(&opened, &n1, repaired);
+    assert!(matches!(read(&opened, &n1), Found::Blob(ref b) if &**b == repaired));
+    drop(opened);
+
+    let reopened = disk(&scratch.0, A);
+    assert!(matches!(read(&reopened, &n1), Found::Blob(ref b) if &**b == repaired));
+    assert!(matches!(read(&reopened, &n2), Found::Blob(ref b) if &**b == d2.as_slice()));
+}
+
+#[test]
+fn pack_recovery_truncates_valid_header_with_zeroed_payload() {
+    use std::io::Write;
+
+    let scratch = Scratch::new();
+    let n1 = pso_named(b"zpay-1");
+    let n2 = pso_named(b"zpay-2");
+    let n3 = pso_named(b"zpay-3");
+    let d1 = b"first committed record";
+    let d2 = b"second committed record";
+
+    let store = disk(&scratch.0, A);
+    pipeline_store_write(&store, &n1, d1);
+    pipeline_store_write(&store, &n2, d2);
+    await_persistence_for(&store, &n1, d1);
+    await_persistence_for(&store, &n2, d2);
+    let entries = store.entries.clone().unwrap();
+    drop(store);
+
+    let bin_path = entries.join("pack-0000.bin");
+    let idx_path = entries.join("pack-0000.idx");
+    let clean_bin_len = fs::metadata(&bin_path).unwrap().len();
+    let clean_idx_len = fs::metadata(&idx_path).unwrap().len();
+
+    // Synthesize a valid header + valid idx tag for n3, but write zeroed payload bytes to .bin.
+    let key3 = pack::hex16(&n3).unwrap();
+    let fake_hash = pack::blob_hash16(b"expected non-zero payload");
+    let rec_hdr = pack::encode_rec_header(&key3, 64, &fake_hash);
+    let blob_offset = clean_bin_len + pack::REC_HEADER as u64;
+    let idx_rec = pack::encode_idx_record(&key3, blob_offset, 64, &fake_hash);
+    {
+        let mut bin_f = fs::OpenOptions::new().append(true).open(&bin_path).unwrap();
+        bin_f.write_all(&rec_hdr).unwrap();
+        bin_f.write_all(&[0u8; 64]).unwrap();
+        bin_f.sync_data().unwrap();
+        let mut idx_f = fs::OpenOptions::new().append(true).open(&idx_path).unwrap();
+        idx_f.write_all(&idx_rec).unwrap();
+        idx_f.sync_data().unwrap();
+    }
+
+    let recovered = disk(&scratch.0, A);
+    assert_eq!(fs::metadata(&bin_path).unwrap().len(), clean_bin_len);
+    assert_eq!(fs::metadata(&idx_path).unwrap().len(), clean_idx_len);
+    // Tail loop verifies n3 (fails payload digest) then n2 (passes) and stops in O(1).
+    assert_eq!(recovered.pack.as_ref().unwrap().recovery_records_verified(), 2);
+    assert!(matches!(read(&recovered, &n1), Found::Blob(ref b) if &**b == d1));
+    assert!(matches!(read(&recovered, &n2), Found::Blob(ref b) if &**b == d2));
+    assert!(!recovered.on_disk(&n3));
+}
+
+#[test]
+fn pack_exclusive_lock_falls_back_cleanly_without_corrupting_active_writer() {
+    let scratch = Scratch::new();
+    let n1 = pso_named(b"lock-1");
+    let n2 = pso_named(b"lock-2-peer");
+    let n3 = pso_named(b"lock-3-writer");
+    let d1 = b"initial packed blob";
+    let d2 = b"peer loose fallback blob";
+    let d3 = b"active writer later packed blob";
+
+    let writer_store = disk(&scratch.0, A);
+    assert!(!writer_store.pack.as_ref().unwrap().is_locked_fallback());
+    pipeline_store_write(&writer_store, &n1, d1);
+    await_persistence_for(&writer_store, &n1, d1);
+
+    let entries = writer_store.entries.clone().unwrap();
+    let bin_before_peer = fs::metadata(entries.join("pack-0000.bin")).unwrap().len();
+    let idx_before_peer = fs::metadata(entries.join("pack-0000.idx")).unwrap().len();
+
+    // Opening a second store on the same scoped folder falls back to read-only pack + loose writes.
+    let peer_store = disk(&scratch.0, A);
+    assert!(peer_store.pack.as_ref().unwrap().is_locked_fallback());
+    assert!(matches!(read(&peer_store, &n1), Found::Blob(ref b) if &**b == d1));
+
+    pipeline_store_write(&peer_store, &n2, d2);
+    await_pending_drain(&peer_store);
+    assert!(path_of(&entries, &n2).is_file(), "contended peer must write to loose shard");
+    assert_eq!(fs::metadata(entries.join("pack-0000.bin")).unwrap().len(), bin_before_peer);
+    assert_eq!(fs::metadata(entries.join("pack-0000.idx")).unwrap().len(), idx_before_peer);
+    assert!(peer_store.on_disk(&n2));
+    assert!(matches!(read(&peer_store, &n2), Found::Blob(ref b) if &**b == d2));
+
+    // Original active writer continues appending to pack-0000 safely.
+    pipeline_store_write(&writer_store, &n3, d3);
+    await_persistence_for(&writer_store, &n3, d3);
+
+    drop(peer_store);
+    drop(writer_store);
+
+    let final_store = disk(&scratch.0, A);
+    assert!(!final_store.pack.as_ref().unwrap().is_locked_fallback());
+    assert!(matches!(read(&final_store, &n1), Found::Blob(ref b) if &**b == d1));
+    assert!(matches!(read(&final_store, &n2), Found::Blob(ref b) if &**b == d2));
+    assert!(matches!(read(&final_store, &n3), Found::Blob(ref b) if &**b == d3));
+}
+
+#[test]
+fn pack_cold_open_multi_segment_verifies_only_tail() {
+    let scratch = Scratch::new();
+    // 1024-byte cap: 16B header + 9 * (48B + 64B = 112B) = 1024B -> 27 blobs = 3 segments.
+    let store = Store::new_with_segment_limit(&scratch.0, Scope::NativeWindows(Some(A)), CAP, 1024);
+    let items: Vec<(String, Vec<u8>)> = (0u8..27)
+        .map(|i| (pso_named(&[b'm', b's', i]), vec![i.wrapping_add(1); 64]))
+        .collect();
+    for (k, v) in &items {
+        pipeline_store_write(&store, k, v);
+    }
+    await_pending_drain(&store);
+    drop(store);
+
+    let reopened = Store::new_with_segment_limit(&scratch.0, Scope::NativeWindows(Some(A)), CAP, 1024);
+    let pack = reopened.pack.as_ref().unwrap();
+    // Exactly 1 trailing record verified per segment (3 segments, 27 total records).
+    assert_eq!(pack.recovery_records_verified(), 3);
+    for (k, v) in &items {
+        assert!(reopened.on_disk(k));
+        assert!(matches!(read(&reopened, k), Found::Blob(ref b) if &**b == v.as_slice()));
+    }
+}
+
+#[test]
+fn key_hasher_uses_16_byte_fast_path() {
+    use std::hash::{Hash, Hasher};
+
+    let samples = [
+        [0u8; 16],
+        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
+        [0xFF; 16],
+    ];
+    for key in samples {
+        let mut h = pack::KeyHasher::default();
+        PackKeyHashCheck::check(key, &mut h);
+        let a = u64::from_le_bytes(key[..8].try_into().unwrap());
+        let b = u64::from_le_bytes(key[8..16].try_into().unwrap());
+        assert_eq!(h.finish(), a ^ b.rotate_left(17));
+    }
+
+    let sample = [1u8, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
+    let mut bytewise = pack::KeyHasher::default();
+    sample.hash(&mut bytewise);
+    let mut packed = pack::KeyHasher::default();
+    pack::PackKey(sample).hash(&mut packed);
+    assert_ne!(packed.finish(), bytewise.finish());
+
+    struct PackKeyHashCheck;
+    impl PackKeyHashCheck {
+        fn check(key: [u8; 16], hasher: &mut pack::KeyHasher) {
+            pack::PackKey(key).hash(hasher);
+        }
+    }
+}
+
+#[test]
+#[ignore = "microbenchmark: run with cargo test --release -- --ignored --nocapture"]
+fn bench_packfile_cold_start_multi_segment() {
+    const COUNT: usize = 500;
+    const BLOB_BYTES: usize = 2048;
+    const SEG_CAP: u64 = 128 * 1024;
+
+    let scratch = Scratch::new();
+    let pack_dir = scratch.0.join("pack");
+    let loose_dir = scratch.0.join("loose");
+
+    let items: Vec<(String, [u8; 16], Vec<u8>)> = (0..COUNT)
+        .map(|i| {
+            let n = pso_named(&i.to_le_bytes());
+            let k = pack::hex16(&n).unwrap();
+            let v = vec![(i & 0xFF) as u8; BLOB_BYTES];
+            (n, k, v)
+        })
+        .collect();
+
+    {
+        let writer = pack::PackStore::open(pack_dir.clone(), SEG_CAP);
+        for (_, k, v) in &items {
+            assert!(matches!(writer.write(*k, v, false), pack::PackWrite::Written(_)));
+        }
+    }
+    for (n, _, v) in &items {
+        write_loose(&loose_dir, n, v, false);
+    }
+
+    let t_open = Instant::now();
+    let cold_pack = pack::PackStore::open(pack_dir, SEG_CAP);
+    let pack_open_ms = t_open.elapsed().as_secs_f64() * 1000.0;
+
+    let t_pack_read = Instant::now();
+    for (_, k, v) in &items {
+        let got = match cold_pack.get(k) {
+            pack::PackRead::Hit(b) => b,
+            _ => panic!("missing pack entry"),
+        };
+        assert_eq!(&*got, v.as_slice());
+    }
+    let pack_read_ms = t_pack_read.elapsed().as_secs_f64() * 1000.0;
+
+    let loose_store = Store {
+        entries: Some(loose_dir),
+        pack: Some(Arc::new(pack::PackStore::open(scratch.0.join("empty"), SEG_CAP))),
+        pending: Arc::default(),
+        retained: Mutex::default(),
+        retained_cap: 0,
+    };
+    let t_loose_read = Instant::now();
+    for (n, _, v) in &items {
+        // Populate loose shard scan cleanly via path read directly through loose helper path.
+        let bytes = fs::read(path_of(loose_store.entries.as_deref().unwrap(), n)).unwrap();
+        assert_eq!(bytes[HEADER..], v[..]);
+        assert_eq!(
+            bytes[16..HEADER],
+            blake3::hash(&bytes[HEADER..]).as_bytes()[..16]
+        );
+    }
+    let loose_read_ms = t_loose_read.elapsed().as_secs_f64() * 1000.0;
+
+    eprintln!(
+        "packfile cold-start ({COUNT} x {BLOB_BYTES}B): pack_open={pack_open_ms:.2}ms \
+         (verified_tail_records={}, verified_bytes={}) pack_read_all={pack_read_ms:.2}ms \
+         loose_read_all={loose_read_ms:.2}ms",
+        cold_pack.recovery_records_verified(),
+        cold_pack.recovery_bytes_read(),
+    );
 }
