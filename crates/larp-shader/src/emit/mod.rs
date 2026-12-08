@@ -594,10 +594,14 @@ fn emit_forms(
             Ok(()) => true,
             Err(_) => false,
         };
+        #[cfg(test)]
+        WAVE64_FORMS_BUILT.with(|b| b.set(0));
         // The program in two other forms: without its early-outs, and
         // without any branch that only skips code no lane is left for.
-        let form = |p: Option<ir::Program>| {
+        let form = |bit: u32, p: Option<ir::Program>| {
             p.and_then(|p| {
+                #[cfg(test)]
+                WAVE64_FORMS_BUILT.with(|b| b.set(b.get() | bit));
                 let st = structure::structure(&p).ok()?;
                 let io = io::raise(&p, native).ok()?;
                 let res = resource::track(&p, &native.layout, native.stage, Some(&st)).ok()?;
@@ -625,14 +629,14 @@ fn emit_forms(
                 return again.map(|(shader, _)| shader);
             }
         }
-        let mut forms = [form(ir::without_early_outs(p)), None];
+        let mut forms = [form(1, ir::without_early_outs(p)), None];
         if let Some((p, st, io, res)) = &forms[0] {
             let again = emit_program(c, native, p, st, io, res);
             if done(&again) {
                 return again.map(|(shader, _)| shader);
             }
         }
-        forms[1] = form(ir::without_skips(p, false));
+        forms[1] = form(2, ir::without_skips(p, false));
         if let Some((p, st, io, res)) = &forms[1] {
             let again = emit_program(c, native, p, st, io, res);
             if done(&again) {
@@ -650,7 +654,7 @@ fn emit_forms(
                 // Every skip left out that the code after it cannot see
                 // ([`ir::without_skips`], `deep`): most of the body is then code every
                 // lane runs, where the two host waves can exchange.
-                let deep = deep.get_or_insert_with(|| form(ir::without_skips(p, true)));
+                let deep = deep.get_or_insert_with(|| form(4, ir::without_skips(p, true)));
                 if let Some((p, st, io, res)) = &*deep {
                     let again = emit_program(c, native, p, st, io, res);
                     if done(&again) {
@@ -1226,4 +1230,103 @@ fn signature(part: &[u8]) -> Result<Vec<container::SigElement>, ShaderError> {
         });
     }
     Ok(out)
+}
+
+#[cfg(test)]
+thread_local! {
+    static WAVE64_FORMS_BUILT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dxbc::Container;
+    use crate::native::{ComputeIo, RootParam, RootType, StageIo, UsedResource};
+
+    #[test]
+    fn wave64_early_out_fallback_succeeds_and_skips_second_form() {
+        const S_ENDPGM: u32 = 0xBF81_0000;
+        const VCC_LO: u32 = 106;
+        const EXEC_LO: u32 = 126;
+        let s_mov_b32 = |sdst: u8, src0: u8| 0xBE80_0000 | (sdst as u32) << 16 | 0x03 << 8 | src0 as u32;
+        let s_load_dwordx4 = |dst: u8, base: u8| [0x3D << 26 | 0x02 << 18 | (dst as u32) << 6 | (base as u32 >> 1), 125 << 25];
+        let s_and_saveexec_vcc64 = |sdst: u32| 0xBE80_0000 | sdst << 16 | 0x24 << 8 | VCC_LO;
+        let s_or_exec64 = |s: u32| 0x8000_0000 | 0x11 << 23 | EXEC_LO << 16 | s << 8 | EXEC_LO;
+        let s_cbranch_execz = |rel: i16| 0xBF80_0000 | 0x08 << 16 | (rel as u16) as u32;
+        let v_cmp_eq_v0 = |k: u32| 0x7C00_0000 | 0xC2 << 17 | (128 + k);
+        let vop1 = |op: u16, vdst: u8, src0: u16| 0x7E00_0000 | (vdst as u32) << 17 | (op as u32) << 9 | (src0 as u32 & 0x1FF);
+        let vop2 = |op: u8, vdst: u8, vsrc1: u8, src0: u16| (op as u32) << 25 | (vdst as u32) << 17 | (vsrc1 as u32) << 9 | (src0 as u32 & 0x1FF);
+        let vop3 = |op: u16, vdst: u8, src0: u16, src1: u16, src2: u16| [
+            0x35 << 26 | (op as u32 & 0x3FF) << 16 | vdst as u32,
+            (src2 as u32 & 0x1FF) << 18 | (src1 as u32 & 0x1FF) << 9 | (src0 as u32 & 0x1FF),
+        ];
+        let buffer_store_dword = |vdata: u8, srsrc: u8, byte_off: u16| [
+            0x38 << 26 | 0x1C << 18 | (byte_off as u32 & 0xFFF),
+            0x80 << 24 | ((srsrc as u32 >> 2) & 0x1F) << 16 | (vdata as u32) << 8,
+        ];
+
+        let mut words = vec![s_mov_b32(5, 0x80)];
+        words.extend_from_slice(&s_load_dwordx4(8, 4));
+        for i in 0..4u8 {
+            words.push(vop1(0x001, i + 1, i as u16));
+        }
+        words.extend_from_slice(&[v_cmp_eq_v0(0), s_and_saveexec_vcc64(20), s_cbranch_execz(8)]);
+        words.extend_from_slice(&vop3(0x365, 5, 193, 128, 128));
+        words.extend_from_slice(&vop3(0x366, 5, 193, 256 + 5, 128));
+        words.push(vop2(0x03, 0, 5, 256 + 1));
+        words.push(s_or_exec64(20));
+        words.extend_from_slice(&buffer_store_dword(0, 8, 0));
+        words.push(S_ENDPGM);
+
+        let native = NativeProgram {
+            stage: HwStage::Cs,
+            wave64: true,
+            vgprs: 16,
+            layout: vec![
+                RootParam {
+                    root: RootType::Constants,
+                    table_offset_dwords: 0,
+                    sgprs: 4,
+                    base_register: 0,
+                    user_data: 0,
+                    slot: 0,
+                },
+                RootParam {
+                    root: RootType::Table,
+                    table_offset_dwords: 0,
+                    sgprs: 1,
+                    base_register: 0,
+                    user_data: 4,
+                    slot: 1,
+                },
+            ],
+            used: vec![UsedResource {
+                kind: ResourceType::Uav,
+                root: RootType::Table,
+                table_offset_dwords: 0,
+                lower_bound: 0,
+                stride: 0,
+                dwords: 4,
+                user_data: 4,
+                slot: 1,
+            }],
+            io: StageIo::Cs(ComputeIo { rsrc2: 5 << 1, threads: [64, 1, 1] }),
+            code: words.iter().flat_map(|w| w.to_le_bytes()).collect(),
+        };
+
+        let p = ir::build(&native.code, native.wave64, native.vgprs).expect("ir::build");
+        let st = structure::structure(&p).expect("structure");
+        let res = resource::track(&p, &native.layout, native.stage, Some(&st)).expect("resource::track");
+        let io = io::raise(&p, &native).expect("io::raise");
+        let c = Container { digest: [0; 16], version: (0, 0), size: 0, parts: Vec::new(), raw: &[] };
+
+        set_host_max_wave(32);
+        let shader = emit(&c, &native, &p, &st, &io, &res).expect("wave64 early-out fallback succeeds");
+        assert!(!shader.dxil.is_empty());
+        assert_eq!(
+            WAVE64_FORMS_BUILT.with(|b| b.get()),
+            1,
+            "forms[0] (without_early_outs) should succeed and skip building forms[1]/deep"
+        );
+    }
 }
