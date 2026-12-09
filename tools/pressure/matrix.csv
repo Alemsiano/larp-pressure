@@ -1,0 +1,7 @@
+run_id,repeat,preload_threads,dstorage_workers,stream_budget_mib,card_budget_mib,kept_mips_mib,lever,lever_value,cache_state,scene_id,cold_compile_seconds,peak_process_commit_gib,peak_adapter_vram_gib,avg_fps,one_percent_low_fps,p99_ms,hitches_over_250ms,exit_code,validity
+p6-d6-r1,1,6,6,2000,,512,none,,new-larp-cache-driver-uncontrolled,,,,,,,,,,unmeasured
+p6-d8-r1,1,6,8,2000,,512,none,,new-larp-cache-driver-uncontrolled,,,,,,,,,,unmeasured
+p8-d6-r1,1,8,6,2000,,512,none,,new-larp-cache-driver-uncontrolled,,,,,,,,,,unmeasured
+p8-d8-r1,1,8,8,2000,,512,none,,new-larp-cache-driver-uncontrolled,,,,,,,,,,unmeasured
+p10-d6-r1,1,10,6,2000,,512,none,,new-larp-cache-driver-uncontrolled,,,,,,,,,,unmeasured
+p10-d8-r1,1,10,8,2000,,512,none,,new-larp-cache-driver-uncontrolled,,,,,,,,,,unmeasured
