@@ -1,5 +1,6 @@
 """Synthetic evidence and fake staging files only; no game/GPU processes are started."""
 import csv
+import hashlib
 import importlib.util
 import json
 import os
@@ -106,6 +107,16 @@ class ReportTests(unittest.TestCase):
         (self.run / "frames.csv").unlink()
         self.assertEqual(summary.summarize(self.run)["capture_status"], "inconclusive")
 
+    def test_copied_warm_cache_never_reports_cold_compilation(self):
+        self.put("pressure-stage.json", {"cache_state": "copied warm LARP cache; reuse unverified",
+                 "cache_provenance": {"mode": "copied-warm", "inventory_sha256": "c" * 64}})
+        report = summary.summarize(self.run)
+        self.assertEqual(report["capture_status"], "valid")
+        self.assertIsNone(report["cold_compile_marked_seconds"])
+        self.assertIn("warm", report["cold_compile_exclusion_reason"])
+        self.assertEqual(report["startup_marked_seconds"], 10)
+        self.assertEqual(report["cache_inventory_sha256"], "c" * 64)
+
     def test_sparse_telemetry_does_not_prove_hour_coverage(self):
         self.table("memory.csv", ["qpc_ms", "peak_private_commit_bytes"], [[12000, 12000000000]])
         self.assertIn("memory_coverage_incomplete_or_gap_over_5_seconds", summary.summarize(self.run)["flags"])
@@ -194,7 +205,7 @@ exit $p.ExitCode
         env = {key: value for key, value in os.environ.items() if key.lower() != "psmodulepath"}
         env.update(PRESSURE_TEST_FILE=str(self.dest / "game-dir.txt"), PRESSURE_TEST_GAME=str(self.game.parent))
         decoded = subprocess.run(["powershell", "-NoProfile", "-Command",
-            "if ((Get-Content -LiteralPath $env:PRESSURE_TEST_FILE -TotalCount 1) -cne $env:PRESSURE_TEST_GAME) { exit 1 }"], env=env)
+            "if ((Get-Content -LiteralPath $env:PRESSURE_TEST_FILE -TotalCount 1) -cne (Get-Item -LiteralPath $env:PRESSURE_TEST_GAME).FullName) { exit 1 }"], env=env)
         self.assertEqual(decoded.returncode, 0, "Windows PowerShell 5.1 must decode a Unicode game directory")
         self.assertNotEqual(self.stage().returncode, 0)  # Never overwrite an earlier run.
 
@@ -244,6 +255,63 @@ if (Test-Path env:LARP_LOG) { throw 'Inherited higher-priority LARP_LOG survived
     def test_destination_inside_replacement_shaders_is_rejected(self):
         self.dest = self.shaders / "run"
         self.assertNotEqual(self.stage().returncode, 0)
+        self.assertFalse(self.dest.exists())
+
+    def test_warm_cache_copies_scoped_paths_and_independent_identical_snapshots(self):
+        warm = self.root / "frozen cache"
+        scoped = Path("pso/adapter-driver-pix/blob.bin")
+        contents = ((scoped, b"scoped blob"), (Path("shaders/translation.dxil"), b"shader"), (Path(".meta"), b"metadata"),
+                    (Path("Z/Upper.bin"), b"upper"), (Path("a/lower.bin"), b"lower"), (Path("pso.!/nested.blob"), b"punctuation"))
+        for relative, content in contents:
+            path = warm / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+        (warm / "empty-scope").mkdir()
+        snapshots = []
+        for name, budget in (("warm A", 2000), ("warm B", 2396)):
+            self.dest = self.root / name
+            result = self.stage("-WarmCache", str(warm), "-StreamBudgetMiB", str(budget))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            snapshots.append(self.dest)
+            self.assertTrue((self.dest / "cache" / "empty-scope").is_dir())
+            self.assertEqual((self.dest / "cache" / scoped).read_bytes(), b"scoped blob")
+        records = []
+        for path in sorted((p for p in warm.rglob("*") if p.is_file()), key=lambda p: p.relative_to(warm).as_posix()):
+            record = f"{path.relative_to(warm).as_posix()}\0{path.stat().st_size}\0{hashlib.sha256(path.read_bytes()).hexdigest()}\n"
+            records.append(record.encode("utf-8"))
+        expected_digest = hashlib.sha256(b"".join(records)).hexdigest()
+        for snapshot, budget in zip(snapshots, (2000, 2396)):
+            manifest = json.loads((snapshot / "pressure-stage.json").read_text())
+            self.assertEqual(manifest["cache_provenance"]["mode"], "copied-warm")
+            self.assertEqual(manifest["cache_provenance"]["file_count"], len(contents))
+            self.assertEqual(manifest["cache_provenance"]["total_bytes"], sum(len(data) for _, data in contents))
+            self.assertEqual(manifest["cache_provenance"]["inventory_sha256"], expected_digest)
+            self.assertEqual(manifest["stream_budget_mib"], budget)
+        (snapshots[0] / "cache" / scoped).write_bytes(b"changed in A")
+        (snapshots[0] / "data" / "save").write_text("changed in A")
+        self.assertEqual((snapshots[1] / "cache" / scoped).read_bytes(), b"scoped blob")
+        self.assertEqual((warm / scoped).read_bytes(), b"scoped blob")
+        self.assertEqual((self.source / "data" / "save").read_text(), "original save")
+        self.assertEqual((self.source / "cache" / "keep.txt").read_text(), "original cache")
+
+    def test_warm_cache_rejects_nested_destination_empty_cache_and_reparse(self):
+        warm = self.root / "frozen cache"
+        warm.mkdir()
+        self.assertNotEqual(self.stage("-WarmCache", self.root.anchor).returncode, 0)
+        self.assertFalse(self.dest.exists())
+        self.assertNotEqual(self.stage("-WarmCache", str(warm)).returncode, 0)
+        self.assertFalse(self.dest.exists())
+        (warm / "blob").write_bytes(b"blob")
+        original_dest = self.dest
+        self.dest = warm / "nested output"
+        self.assertNotEqual(self.stage("-WarmCache", str(warm)).returncode, 0)
+        self.assertFalse(self.dest.exists())
+        self.dest = original_dest
+        link = warm / "linked input"
+        result = subprocess.run(["cmd", "/d", "/c", "mklink", "/J", str(link), str(self.source)], capture_output=True)
+        if result.returncode:
+            self.skipTest("junction creation unavailable")
+        self.assertNotEqual(self.stage("-WarmCache", str(warm)).returncode, 0)
         self.assertFalse(self.dest.exists())
 
 

@@ -63,6 +63,8 @@ def summarize(run: Path, swapchain=None):
     collection = read_json(run / "collection.json", {})
     start = read_json(run / "collection-start.json", {})
     stage = read_json(run / "pressure-stage.json", {})
+    cache_provenance = stage.get("cache_provenance") or {}
+    warm_cache = cache_provenance.get("mode") == "copied-warm"
     scene = read_json(run / "scene.json", {})
     if collection.get("schema") != "pressure-collection@1":
         flags.append("collection_missing")
@@ -248,7 +250,10 @@ def summarize(run: Path, swapchain=None):
         "flags": sorted(set(flags)), "scene_id": measure.redact(str(scene.get("scene_id"))) if scene.get("scene_id") else None,
         "binary_build_commit": stage.get("binary_build_commit"), "larp_sha256": stage.get("larp_sha256"),
         "presentmon_sha256": start.get("presentmon_sha256"), "environment": stage.get("environment"),
-        "cache_state": stage.get("cache_state"), "cold_compile_marked_seconds": compilation_seconds,
+        "cache_state": stage.get("cache_state"), "cache_inventory_sha256": cache_provenance.get("inventory_sha256"),
+        "startup_marked_seconds": compilation_seconds,
+        "cold_compile_marked_seconds": None if warm_cache else compilation_seconds,
+        "cold_compile_exclusion_reason": "Copied warm LARP cache: startup timing is not cold compilation" if warm_cache else None,
         "compile_timing_source": "manual QPC markers; human reaction latency included; verify against runtime log",
         "pacing": pacing,
         "memory": {
