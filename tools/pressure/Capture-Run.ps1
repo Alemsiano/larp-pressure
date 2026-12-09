@@ -89,9 +89,13 @@ $null = New-Item -ItemType Directory -Path (Join-Path $RunDir 'markers')
 Copy-Item -LiteralPath $Preflight -Destination (Join-Path $RunDir 'preflight.json')
 Copy-Item -LiteralPath $Scene -Destination (Join-Path $RunDir 'scene.json')
 Copy-Item -LiteralPath (Join-Path $Runtime 'pressure-stage.json') -Destination $RunDir
-& $PresentMon --help 1> (Join-Path $RunDir 'presentmon-help.txt') 2>&1
-& (Join-Path $Runtime 'bin\larp.exe') nv-profile 1> (Join-Path $RunDir 'nv-profile.txt') 2>&1
-if ($LASTEXITCODE -ne 0 -or (Get-Content -LiteralPath (Join-Path $RunDir 'nv-profile.txt') -Raw) -notmatch 'larp\.exe:.*shader heap 1024 MiB') {
+. (Join-Path $PSScriptRoot 'Preflight-Native.ps1')
+$helpExit = Invoke-PressureNativePreflight $PresentMon '--help' (Join-Path $RunDir 'presentmon-help.txt')
+if (-not (Test-PressurePresentMonHelp $helpExit (Get-Content -LiteralPath (Join-Path $RunDir 'presentmon-help.txt') -Raw))) {
+    throw 'PresentMon --help did not return the expected 2.6.1 help/status; no game was launched'
+}
+$profileExit = Invoke-PressureNativePreflight (Join-Path $Runtime 'bin\larp.exe') 'nv-profile' (Join-Path $RunDir 'nv-profile.txt')
+if ($profileExit -ne 0 -or (Get-Content -LiteralPath (Join-Path $RunDir 'nv-profile.txt') -Raw) -notmatch 'larp\.exe:.*shader heap 1024 MiB') {
     throw 'nv-profile did not confirm 1024 MiB for larp.exe; no game was launched'
 }
 Write-Json (Join-Path $RunDir 'collection-start.json') @{
