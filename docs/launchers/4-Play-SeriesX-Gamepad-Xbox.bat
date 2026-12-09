@@ -1,6 +1,6 @@
 @echo off
 setlocal
-title LarpCity - Series X (Xbox Gamepad)
+title Pressure - Series X (Xbox Gamepad)
 set "LARP_ROOT=%~dp0"
 if "%LARP_ROOT:~-1%"=="\" set "LARP_ROOT=%LARP_ROOT:~0,-1%"
 
@@ -45,7 +45,7 @@ set "LARP_KEYBOARD_DRIVING=0"
 set "LARP_DISPLAY_MODE=borderless"
 set "LARP_PRELOAD_THREADS=high"
 
-echo Starting Larp (Series X, Xbox Gamepad)...
+echo Starting Pressure (Series X, Xbox Gamepad)...
 echo Game:     %LARP_GAME_DIR%
 echo Mode:     Xbox Gamepad (A/B/X/Y prompts, mouse cursor free)
 echo Data:     %LARP_DATA_DIR%

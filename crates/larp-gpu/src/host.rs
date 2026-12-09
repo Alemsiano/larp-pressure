@@ -3150,7 +3150,7 @@ fn create() -> windows::core::Result<Host> {
         if crate::slfg::backend_streamline() {
             crate::slfg::init();
         }
-        tracing::info!(build = build_name(), "LarpCity (github.com/larpcity/larp): larp build {}", build_name());
+        tracing::info!(build = build_name(), "Pressure (github.com/Alemsiano/larp-pressure): larp build {}", build_name());
         let native = !on_wine();
         // PIX can also launch this process with the GPU capturer already loaded.
         let pix = native
@@ -15129,9 +15129,7 @@ impl Meter {
             self.caption = Some(buffer);
         }
         let Some(caption) = &self.caption else { return };
-        let text = format!(" | LarpCity {} {fps:.0} fps {ms:.1} ms/frame {draws:.0} draws/frame", build_name());
-        let mut text: Vec<u16> = caption.iter().copied().chain(text.encode_utf16()).collect();
-        text.push(0);
+        let text = window_caption(caption, fps, ms, draws);
         // Setting the text waits for the window's thread (a title thread,
         // which may not pump for a while), so a thread of ours does it and
         // presenting never waits; it takes the newest text when free.
@@ -15157,6 +15155,18 @@ impl Meter {
     }
 }
 
+/// The brand and build first, preserving the title's UTF-16 and the current metrics.
+fn window_caption(caption: &[u16], fps: f64, ms: f64, draws: f64) -> Vec<u16> {
+    let prefix = format!("Pressure {} | ", build_name());
+    let metrics = format!(" | {fps:.0} fps {ms:.1} ms/frame {draws:.0} draws/frame");
+    prefix
+        .encode_utf16()
+        .chain(caption.iter().copied())
+        .chain(metrics.encode_utf16())
+        .chain([0])
+        .collect()
+}
+
 /// The release this executable was built as, for the window's caption and the log: what
 /// `LARP_BUILD` said when it was compiled (a release build sets it, as `v1.2.4-amd`), or
 /// "dev" for any other build.
@@ -15170,6 +15180,24 @@ pub fn build_name() -> &'static str {
 #[cfg(test)]
 mod headline_tests {
     use super::*;
+
+    #[test]
+    fn the_caption_starts_with_pressure_and_preserves_the_title_and_metrics() {
+        let title: Vec<u16> = "Title \u{1f3ae} \u{4e16}\u{754c}".encode_utf16().collect();
+        let caption = window_caption(&title, 59.6, 16.7, 1234.0);
+        let expected = format!(
+            "Pressure {} | Title \u{1f3ae} \u{4e16}\u{754c} | 60 fps 16.7 ms/frame 1234 draws/frame",
+            build_name(),
+        );
+        assert_eq!(&caption[..caption.len() - 1], expected.encode_utf16().collect::<Vec<_>>());
+        assert_eq!(caption.last(), Some(&0));
+        assert_eq!(caption.iter().filter(|&&c| c == 0).count(), 1);
+        // A window title is raw UTF-16: do not replace an unpaired surrogate.
+        let title = [0xd800, b'X' as u16];
+        let caption = window_caption(&title, 0.0, 0.0, 0.0);
+        let start = format!("Pressure {} | ", build_name()).encode_utf16().count();
+        assert_eq!(&caption[start..start + title.len()], &title);
+    }
 
     #[test]
     fn the_build_name_is_never_empty() {
