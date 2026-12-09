@@ -28,6 +28,26 @@ La instalación encontrada identifica un build anterior de upstream. No mezclar
 sus resultados con el binario compilado de la base congelada. Mantener el
 original intacto y medir en una copia externa preparada por el arnés.
 
+## Estado actual de preparación
+
+El estado inicial anterior se conserva como registro histórico. Se integraron
+[PR #2](https://github.com/Alemsiano/larp-pressure/pull/2) (`080c417`, marca Pressure)
+y [PR #4](https://github.com/Alemsiano/larp-pressure/pull/4) (`1e5d7ba`, arnés de
+Fase 0), ambos con CI correcto. La base de comparación sigue siendo `9135afc`.
+
+| Condición | Estado actualizado |
+|---|---|
+| Ventilación | El usuario confirma ventiladores al máximo y fijos; confirmación del operador, sin lectura nativa de curva o RPM |
+| Defender | Motor no disponible en la inspección; exclusión no aplicable, no se añadió ninguna exclusión |
+| Pagefile configurado | Por elección expresa del usuario: tamaño personalizado en NVMe, inicial 16384 MiB y máximo 32768 MiB; gestión automática desactivada |
+| Pagefile activo | Sigue reportando 4608 MiB; reinicio pendiente y nueva comprobación obligatoria antes de medir |
+| Ruta de 60 minutos | Sigue pendiente el guardado y la definición de las cinco escenas reproducibles |
+
+El tamaño personalizado sustituye la condición inicial de gestión automática
+por autorización del usuario. Después del reinicio, comprobar tamaño asignado,
+límite de commit y uso; la configuración guardada todavía no acredita el estado
+activo. No se ha completado el baseline ni se acreditan mejoras de rendimiento.
+
 ## Puertas de entrada
 
 1. Consultar `bin/larp.exe nv-profile`. Solo si no reporta 1024 MiB, ejecutar
