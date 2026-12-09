@@ -48,6 +48,11 @@ por autorización del usuario. Después del reinicio, comprobar tamaño asignado
 límite de commit y uso; la configuración guardada todavía no acredita el estado
 activo. No se ha completado el baseline ni se acreditan mejoras de rendimiento.
 
+Los nuevos síntomas comunicados, los indicios de streaming de la instalación
+anterior y la reproducción de giros de cámara están en el
+[plan de diagnóstico visual](pressure-visual-diagnostics.md). Esa sesión usa
+caché caliente y FG activo, y no sustituye las mediciones de esta fase.
+
 ## Puertas de entrada
 
 1. Consultar `bin/larp.exe nv-profile`. Solo si no reporta 1024 MiB, ejecutar

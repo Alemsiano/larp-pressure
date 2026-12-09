@@ -2,7 +2,7 @@
 
 Base inspeccionada: [`larpcity/larp@9135afc812c1e42a41f1f9ef49b0fd6ad336aa4a`](https://github.com/larpcity/larp/commit/9135afc812c1e42a41f1f9ef49b0fd6ad336aa4a). Las líneas indicadas corresponden a esa base; los enlaces relativos abren los archivos del checkout.
 
-Este documento localiza mecanismos existentes y define qué medir. No presenta mejoras de rendimiento ni acredita los criterios de aceptación. La única observación de juego disponible es aproximadamente 20 fps conduciendo al inicio, autorreportada y sin captura de frametimes. No hay todavía baseline medido ni un save que permita completar la ruta urbana fija de 60 minutos. No se propone ningún cambio runtime antes de obtener ese baseline.
+Este documento localiza mecanismos existentes y define qué medir. No presenta mejoras de rendimiento ni acredita los criterios de aceptación. El usuario refiere aproximadamente 20 fps conduciendo al inicio, sin captura de frametimes, y defectos de texturas y cámara registrados en el [plan de diagnóstico visual](pressure-visual-diagnostics.md), junto con indicios del log de su versión anterior. No hay todavía baseline medido ni un save que permita completar la ruta urbana fija de 60 minutos. No se propone ningún cambio runtime antes de obtener ese baseline.
 
 ## Dónde se decide y consume la memoria
 
