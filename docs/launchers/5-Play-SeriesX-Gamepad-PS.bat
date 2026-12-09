@@ -1,6 +1,6 @@
 @echo off
 setlocal
-title LarpCity - Series X (PlayStation DualSense/DS4)
+title Pressure - Series X (PlayStation DualSense/DS4)
 set "LARP_ROOT=%~dp0"
 if "%LARP_ROOT:~-1%"=="\" set "LARP_ROOT=%LARP_ROOT:~0,-1%"
 
@@ -46,7 +46,7 @@ set "LARP_KEYBOARD_DRIVING=0"
 set "LARP_DISPLAY_MODE=borderless"
 set "LARP_PRELOAD_THREADS=high"
 
-echo Starting Larp (Series X, PlayStation DualSense/DS4)...
+echo Starting Pressure (Series X, PlayStation DualSense/DS4)...
 echo Game:     %LARP_GAME_DIR%
 echo Mode:     PlayStation Gamepad (Cross/Circle/Square/Triangle + DualSense triggers)
 echo Data:     %LARP_DATA_DIR%
