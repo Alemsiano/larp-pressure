@@ -1,0 +1,26 @@
+{
+  "scene_id": null,
+  "start_save_sha256": null,
+  "route_instructions": null,
+  "weather_time_traffic": null,
+  "output_resolution": "1920x1080",
+  "internal_resolution_observed": null,
+  "upscaler": "DLSS Performance",
+  "frame_generation": false,
+  "rt_shadows_and_reflections_verified": null,
+  "mips_lod_distance_and_hud_verified": null,
+  "segments_seconds": [
+    {"start": 0, "end": 720, "kind": "dense-city"},
+    {"start": 720, "end": 1440, "kind": "fast-driving"},
+    {"start": 1440, "end": 2160, "kind": "interior"},
+    {"start": 2160, "end": 2880, "kind": "water"},
+    {"start": 2880, "end": 3600, "kind": "camera-cuts"}
+  ],
+  "screenshots": [
+    {"kind": "dense-city", "fixed_camera_instructions": null},
+    {"kind": "fast-driving", "fixed_camera_instructions": null},
+    {"kind": "interior", "fixed_camera_instructions": null},
+    {"kind": "water", "fixed_camera_instructions": null},
+    {"kind": "camera-cuts", "fixed_camera_instructions": null}
+  ]
+}
