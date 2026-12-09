@@ -90,6 +90,7 @@ Copy-Item -LiteralPath $Preflight -Destination (Join-Path $RunDir 'preflight.jso
 Copy-Item -LiteralPath $Scene -Destination (Join-Path $RunDir 'scene.json')
 Copy-Item -LiteralPath (Join-Path $Runtime 'pressure-stage.json') -Destination $RunDir
 . (Join-Path $PSScriptRoot 'Preflight-Native.ps1')
+. (Join-Path $PSScriptRoot 'Stop-PresentMon.ps1')
 $helpExit = Invoke-PressureNativePreflight $PresentMon '--help' (Join-Path $RunDir 'presentmon-help.txt')
 if (-not (Test-PressurePresentMonHelp $helpExit (Get-Content -LiteralPath (Join-Path $RunDir 'presentmon-help.txt') -Raw))) {
     throw 'PresentMon --help did not return the expected 2.6.1 help/status; no game was launched'
@@ -139,6 +140,7 @@ public static class PressureMemory {
 $launcherProcess = $null; $telemetry = $null; $pm = $null; $gameProcess = $null
 $collection = [ordered]@{ schema = 'pressure-collection@1'; attached = [bool]$AttachPid
     larp_pid = $null; larp_exit_code = $null; presentmon_exit_code = $null
+    presentmon_session_name = $null; presentmon_stop = $null
     presentmon_start_qpc_ms = $null; presentmon_end_qpc_ms = $null; collector_error = $null }
 try {
     $gpuArgs = @(('--id=' + $GpuUuid),
@@ -164,6 +166,7 @@ try {
     if ($gameProcess.Path -ne (Join-Path $Runtime 'bin\larp.exe')) { throw 'PID does not belong to the staged larp.exe' }
     $null = $gameProcess.Handle # Keep the handle so the actual process exit code remains readable.
     $collection.larp_pid = $larpProcessId
+    $collection.presentmon_session_name = 'Pressure-' + $larpProcessId + '-' + [Guid]::NewGuid().ToString('N')
     Add-Marker 'process-observed'
     Write-Host "Recording PID $larpProcessId into $RunDir. Mark compilation-start/done; mark route-start only at 100% and the fixed scene."
     $pmFinished = $false
@@ -173,7 +176,7 @@ try {
         if (-not $pm -and @($markers | Where-Object event -eq 'route-start').Count) {
             if (-not @($markers | Where-Object event -eq 'compilation-done').Count) { throw 'route-start requires compilation-done first' }
             $pmArgs = @('--process_id', "$larpProcessId", '--output_file', ('"' + (Join-Path $RunDir 'frames.csv') + '"'),
-                '--v1_metrics', '--qpc_time_ms', '--no_console_stats', '--session_name', ('Pressure-' + $larpProcessId),
+                '--v1_metrics', '--qpc_time_ms', '--no_console_stats', '--session_name', $collection.presentmon_session_name,
                 '--timed', '3600', '--terminate_after_timed', '--terminate_on_proc_exit')
             $collection.presentmon_start_qpc_ms = Qpc-Ms
             $pm = Start-Process -FilePath $PresentMon -ArgumentList $pmArgs -WindowStyle Hidden -PassThru `
@@ -182,6 +185,9 @@ try {
             $null = $pm.Handle
             Add-Marker 'presentmon-start'
             Write-Host 'PresentMon started: drive the fixed route for 60 minutes; keep the same internal resolution.'
+        }
+        if ($pm -and -not $pm.HasExited -and @($markers | Where-Object event -eq 'route-end').Count) {
+            $collection.presentmon_stop = Stop-PressurePresentMon $PresentMon $pm $collection.presentmon_session_name $RunDir
         }
         if ($pm -and $pm.HasExited -and -not $pmFinished) {
             $collection.presentmon_exit_code = $pm.ExitCode
@@ -225,7 +231,7 @@ try {
     $collection.larp_exit_code = $gameProcess.ExitCode
     Add-Marker 'process-exit'
     if ($pm -and -not $pm.HasExited) {
-        if (-not $pm.WaitForExit(10000)) { throw 'PresentMon did not finish after process exit; do not use this capture' }
+        $collection.presentmon_stop = Stop-PressurePresentMon $PresentMon $pm $collection.presentmon_session_name $RunDir
     }
     if ($pm) {
         $collection.presentmon_exit_code = $pm.ExitCode
