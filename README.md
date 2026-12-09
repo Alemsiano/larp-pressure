@@ -60,6 +60,9 @@ the setup guide, including `bin/dlss/nvngx_dlss.dll` for NVIDIA Series S.
 
 | Guide | Purpose |
 |---|---|
+| [Pressure memory map](docs/pressure-memory-map.md) | Existing policies, ownership and measurement priorities |
+| [Phase 0 protocol](docs/pressure-phase0.md) | Baseline gates, worker matrix and 60-minute acceptance route |
+| [Measurement harness](tools/pressure/README.md) | Isolated runtime staging, capture and CSV reporting |
 | [Setup](docs/setup-and-quickstart.md) | Runtime layout, NVIDIA shader heap, adapter selection and saves |
 | [Environment reference](docs/environment-variables.md) | Existing runtime controls and CLI |
 | [Troubleshooting](docs/troubleshooting-and-crashes.md) | Exit codes, DRED and log collection |
