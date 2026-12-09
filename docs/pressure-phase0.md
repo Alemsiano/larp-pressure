@@ -40,13 +40,18 @@ Fase 0), ambos con CI correcto. La base de comparación sigue siendo `9135afc`.
 | Ventilación | El usuario confirma ventiladores al máximo y fijos; confirmación del operador, sin lectura nativa de curva o RPM |
 | Defender | Motor no disponible en la inspección; exclusión no aplicable, no se añadió ninguna exclusión |
 | Pagefile configurado | Por elección expresa del usuario: tamaño personalizado en NVMe, inicial 16384 MiB y máximo 32768 MiB; gestión automática desactivada |
-| Pagefile activo | Sigue reportando 4608 MiB; reinicio pendiente y nueva comprobación obligatoria antes de medir |
+| Pagefile activo | Tras el reinicio del 9 de diciembre de 2026, se verificaron 16384 MiB asignados en NVMe; máximo configurado 32768 MiB |
 | Ruta de 60 minutos | Sigue pendiente el guardado y la definición de las cinco escenas reproducibles |
 
 El tamaño personalizado sustituye la condición inicial de gestión automática
-por autorización del usuario. Después del reinicio, comprobar tamaño asignado,
-límite de commit y uso; la configuración guardada todavía no acredita el estado
-activo. No se ha completado el baseline ni se acreditan mejoras de rendimiento.
+por autorización del usuario. El reinicio y la comprobación del estado activo
+ya se realizaron; registrar igualmente tamaño asignado, límite de commit y uso
+en cada corrida. No se ha completado el baseline ni se acreditan mejoras.
+
+La [exploración P6-D6 del 9 de diciembre](pressure-phase0-observation.md) fue
+**rechazada**: regresiones inmediatas comunicadas por el operador, sin ruta de
+60 minutos ni PresentMon. Sus medidas de preparación y memoria no rellenan la
+matriz de baseline ni habilitan los cambios futuros del mapa técnico.
 
 Los nuevos síntomas comunicados, los indicios de streaming de la instalación
 anterior y la reproducción de giros de cámara están en el
