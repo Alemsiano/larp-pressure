@@ -84,6 +84,7 @@ $configFiles = @(Get-ChildItem -LiteralPath $source -File | Where-Object {
 })
 foreach ($file in $configFiles) { Assert-NoReparseAncestors $file.FullName }
 $envValues = [ordered]@{
+    RUST_LOG = 'info'
     LARP_PRELOAD_THREADS = "$PreloadThreads"; LARP_DSTORAGE_WORKERS = "$DStorageWorkers"
     LARP_KEPT_MIPS_MB = '512'; LARP_RESOLUTION = '1920x1080'
     LARP_UPSCALER = 'dlss'; LARP_UPSCALER_SCALE = 'performance'; LARP_FRAME_GENERATION = 'off'

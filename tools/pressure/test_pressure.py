@@ -207,6 +207,31 @@ exit $p.ExitCode
         self.assertNotEqual(self.stage().returncode, 0)
         self.assertFalse(self.dest.exists())
 
+    def test_inherited_warn_is_replaced_in_the_staged_child_environment(self):
+        # Include a launcher default too: setting INFO before this default would still lose evidence.
+        original = self.original.replace("$logs =", "$env:RUST_LOG = 'warn'\n$logs =")
+        (self.source / "bin" / "launch.ps1").write_text(original)
+        result = self.stage()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        manifest = json.loads((self.dest / "pressure-stage.json").read_text())
+        self.assertEqual(manifest["environment"]["RUST_LOG"], "info")
+        env = {key: value for key, value in os.environ.items() if key.lower() != "psmodulepath"}
+        env.update(PRESSURE_TEST_RUNTIME=str(self.dest), RUST_LOG="warn", LARP_LOG="warn")
+        # Execute the generated launcher's environment preamble, then inspect a real child process.
+        # Everything after the logs anchor (including launching any executable) is excluded.
+        script = r"""
+$here = $env:PRESSURE_TEST_RUNTIME
+$launcher = Get-Content -LiteralPath (Join-Path $here 'bin\launch.ps1') -Raw
+& ([scriptblock]::Create($launcher.Substring(0, $launcher.IndexOf('$logs ='))))
+if (Test-Path env:LARP_LOG) { throw 'Inherited higher-priority LARP_LOG survived cleanup' }
+& powershell -NoProfile -Command '$env:RUST_LOG'
+"""
+        child = subprocess.run(["powershell", "-NoProfile", "-Command", script],
+                               env=env, capture_output=True, text=True)
+        self.assertEqual(child.returncode, 0, child.stderr)
+        self.assertEqual(child.stdout.strip(), "info")
+        self.assertEqual((self.source / "bin" / "launch.ps1").read_text(), original)
+
     def test_destination_under_junction_is_rejected_before_writing_source(self):
         link = self.root / "alias"
         result = subprocess.run(["cmd", "/d", "/c", "mklink", "/J", str(link), str(self.source)], capture_output=True)
