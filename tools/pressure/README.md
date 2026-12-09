@@ -6,6 +6,8 @@ This harness prepares an isolated runtime, captures evidence, and summarizes a r
 
 The measured path is still `series-s.cmd`. Its `bin\launch.ps1` clears inherited `LARP_*`, so setting shell variables before starting the launcher would not perform the worker sweep. Staging inserts the existing overrides after the launcher's defaults, adds `--card-budget` before its `--` separator, and records the real process PID/exit. It fails on unknown launcher anchors. This package accepts only `frame_rate` and `stream_budget` in `options.ini`; adding `card_budget` there is an error.
 
+Staging also fixes `RUST_LOG=info` after the launcher's defaults and records it in `pressure-stage.json` under `environment`. An inherited `RUST_LOG=warn` would otherwise hide the INFO compilation milestones and frame reports needed to interpret a run. This applies to newly prepared runtimes; prepare a new stage rather than changing an existing run's launcher or evidence. During a live run, tracing writes to `logs\play.log.err`; the launcher appends that file to `play.log` only after the process exits, so observe both files when checking milestones.
+
 ## Prepare a build and one run
 
 Run from the source checkout. Substitute local paths; keep all runtime and evidence directories outside source control. Building a detached upstream worktree keeps the runtime baseline independent of Pressure documentation/branding changes. Install the build dependencies described in the repository's build guide first.
