@@ -134,6 +134,12 @@ public static class PressureMemory {
         IntPtr handle, out ProcessInfo info, uint size);
     [DllImport("psapi.dll", SetLastError=true)] public static extern bool GetPerformanceInfo(
         out SystemInfo info, uint size);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
+    public static bool? ForegroundMatches(IntPtr window, uint threadId, uint processId, uint gameProcessId) {
+        if (window == IntPtr.Zero || threadId == 0 || processId == 0 || gameProcessId == 0) return null;
+        return processId == gameProcessId;
+    }
 }
 '@
 }
@@ -205,8 +211,15 @@ try {
             throw 'Memory sampling API failed'
         }
         $pagefiles = @(Get-CimInstance Win32_PageFileUsage)
+        # Passive observation only; its own clock anchor excludes the preceding CIM delay.
+        $foregroundTick = Qpc-Ms
+        $foregroundWindow = [PressureMemory]::GetForegroundWindow()
+        [uint32]$foregroundProcessId = 0
+        $foregroundThreadId = [PressureMemory]::GetWindowThreadProcessId($foregroundWindow, [ref]$foregroundProcessId)
         [pscustomobject]@{
             utc = [DateTime]::UtcNow.ToString('o'); qpc_ms = $tick.ToString('R', [Globalization.CultureInfo]::InvariantCulture)
+            foreground_qpc_ms = $foregroundTick.ToString('R', [Globalization.CultureInfo]::InvariantCulture)
+            foreground_game = [PressureMemory]::ForegroundMatches($foregroundWindow, $foregroundThreadId, $foregroundProcessId, [uint32]$larpProcessId)
             private_commit_bytes = $pi.PrivateUsage.ToUInt64(); peak_private_commit_bytes = $pi.PeakPagefileUsage.ToUInt64()
             working_set_bytes = $pi.WorkingSetSize.ToUInt64()
             system_commit_bytes = $si.CommitTotal.ToUInt64() * $si.PageSize.ToUInt64()
