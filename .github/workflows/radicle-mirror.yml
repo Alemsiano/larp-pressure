@@ -39,14 +39,6 @@ jobs:
           curl -sSfL https://radicle.dev/install | sh
           echo "$HOME/.radicle/bin" >> "$GITHUB_PATH"
 
-      - name: Cache Radicle storage
-        uses: actions/cache@v4
-        with:
-          path: ~/.radicle/storage
-          key: radicle-storage-${{ env.RAD_RID }}-${{ github.sha }}
-          restore-keys: |
-            radicle-storage-${{ env.RAD_RID }}-
-
       - name: Configure Radicle identity and seeds
         env:
           RAD_PRIVATE_KEY: ${{ secrets.RAD_PRIVATE_KEY }}
@@ -77,6 +69,9 @@ jobs:
           set -euo pipefail
           rad node start
           sleep 3
+          # Without a seed policy the node logs "you are not seeding this repository;
+          # skipping sync" and announces to 0 seeds while the run still goes green.
+          rad seed "$RAD_RID" --scope all
 
           for peer in "$KEDR_SEED" "$IRIS_SEED" "$ROSA_SEED" "$LIW_SEED" "$BRAVO_SEED"; do
             rad node connect "$peer" --timeout 15sec || true
@@ -114,7 +109,9 @@ jobs:
             refs/remotes/github/stock-original:refs/heads/stock-original \
             --tags --force
 
-          rad sync --announce --replicas 3 --timeout 120sec || rad sync --announce --timeout 120sec || true
+          if ! rad sync --announce --replicas 3 --timeout 120sec; then
+            rad sync --announce --timeout 120sec || { echo "::error::rad sync reached no seeds"; exit 1; }
+          fi
           sleep 180
           rad sync status
           rad node stop || true
