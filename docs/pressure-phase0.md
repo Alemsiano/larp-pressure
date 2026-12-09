@@ -53,6 +53,11 @@ La [exploración P6-D6 del 9 de diciembre](pressure-phase0-observation.md) fue
 60 minutos ni PresentMon. Sus medidas de preparación y memoria no rellenan la
 matriz de baseline ni habilitan los cambios futuros del mapa técnico.
 
+La [pareja exploratoria caliente 2000/2396 MiB](pressure-warm-stream-observation.md)
+registra una mejoría funcional comunicada por el operador en B y tirones
+persistentes. Sus condiciones temporales no quedaron igualadas; solo B permite
+pacing descriptivo corto. Tampoco completa el baseline ni cambia los requisitos.
+
 Los nuevos síntomas comunicados, los indicios de streaming de la instalación
 anterior y la reproducción de giros de cámara están en el
 [plan de diagnóstico visual](pressure-visual-diagnostics.md). Esa sesión usa
