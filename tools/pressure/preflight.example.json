@@ -3,6 +3,7 @@
   "windows_high_performance_gpu": null,
   "pagefile_nvme_16_to_32_gib": null,
   "defender_staged_cache_exclusion": null,
+  "defender_staged_cache_exclusion_help": "Use true after verifying the staged cache exclusion; or not-installed only when the native probe confirms no WinDefend service and no known Defender engine executable. Unknown observations are rejected.",
   "ac_high_performance_power": null,
   "fixed_fan_and_elevated": null
 }

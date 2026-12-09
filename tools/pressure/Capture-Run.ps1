@@ -62,9 +62,11 @@ if ((Get-FileHash -LiteralPath (Join-Path $Runtime 'bin\larp.exe')).Hash -ne $st
 }
 $checks = Get-Content -LiteralPath $Preflight -Raw | ConvertFrom-Json
 foreach ($key in @('nv_profile_1024_mib', 'windows_high_performance_gpu', 'pagefile_nvme_16_to_32_gib',
-    'defender_staged_cache_exclusion', 'ac_high_performance_power', 'fixed_fan_and_elevated')) {
+    'ac_high_performance_power', 'fixed_fan_and_elevated')) {
     if ($checks.$key -isnot [bool] -or -not $checks.$key) { throw "Precondition not confirmed: $key" }
 }
+. (Join-Path $PSScriptRoot 'Preflight-Defender.ps1')
+$defenderPreflight = Resolve-PressureDefenderPreflight $checks.defender_staged_cache_exclusion (Get-PressureDefenderObservation)
 if (-not (Test-Path -LiteralPath (Join-Path $Runtime 'bin\dlss\nvngx_dlss.dll'))) { throw 'DLSS DLL missing' }
 $gpuPreferences = Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\DirectX\UserGpuPreferences' -ErrorAction SilentlyContinue
 $preferenceName = Join-Path $Runtime 'bin\larp.exe'
@@ -104,6 +106,7 @@ Write-Json (Join-Path $RunDir 'collection-start.json') @{
     local_time_zone = [TimeZoneInfo]::Local.Id
     windows_gpu_preference = $gpuPreferences.$preferenceName
     ac_power = [Windows.Forms.SystemInformation]::PowerStatus.PowerLineStatus.ToString()
+    defender_preflight = $defenderPreflight
     gpu_identity = (& $smi --id=$GpuUuid --query-gpu=name,uuid,driver_version,memory.total --format=csv)
 }
 # Win32 APIs avoid localized counter names and distinguish commit from working set.
